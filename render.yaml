@@ -5,12 +5,13 @@ services:
     rootDir: render
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120
+    healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.9
       - key: USE_VERCEL_EMAIL_RELAY
         value: "true"
       - key: VERCEL_EMAIL_URL
-        value: "https://jsm-chamber-cuttack-odisha-30.vercel.app"
+        value: "https://vercelemail-livid.vercel.app"
       - key: EMAIL_RELAY_SECRET
         value: "JSM_EMAIL_RELAY_2026"

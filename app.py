@@ -86,7 +86,7 @@ SMTP_USER = os.environ.get("SMTP_USER") or "jsmchamberscuttack2026@gmail.com"
 SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD")
 
 # Vercel Email & OTP Relay Configuration (used by Render since Render free tier blocks outbound SMTP)
-VERCEL_EMAIL_URL = (os.environ.get("VERCEL_EMAIL_URL") or "https://jsm-chamber-cuttack-odisha-30.vercel.app").strip().rstrip('/')
+VERCEL_EMAIL_URL = (os.environ.get("VERCEL_EMAIL_URL") or "https://vercelemail-livid.vercel.app").strip().rstrip('/')
 EMAIL_RELAY_SECRET = (os.environ.get("EMAIL_RELAY_SECRET") or "JSM_EMAIL_RELAY_2026").strip()
 USE_VERCEL_EMAIL_RELAY = os.environ.get("USE_VERCEL_EMAIL_RELAY", "true").strip().lower() in ("1", "true", "yes", "on")
 
@@ -901,6 +901,8 @@ def scan_payload_for_threats(val, depth=0):
 @app.before_request
 def web_application_firewall():
     path = request.path
+    if path == '/health':
+        return None
     c_ip = get_client_ip()
     ua = request.headers.get('User-Agent', '')
 
@@ -1061,8 +1063,50 @@ def web_application_firewall():
     return None
 
 @app.before_request
+def hide_api_routes_from_direct_access():
+    """Hide all /api/* routes from direct browser navigation, external scrapers, and API probing."""
+    path = request.path
+    if path == '/health' or not path.startswith('/api/'):
+        return None
+
+    # Allow secret-protected internal relay routes and authorized SOC settings sync
+    if path.startswith('/api/internal/'):
+        return None
+    if request.method == 'POST' and path == '/api/settings' and request.headers.get('X-Admin-Request') == 'true':
+        return None
+
+    sec_dest = (request.headers.get('Sec-Fetch-Dest') or '').lower()
+    sec_mode = (request.headers.get('Sec-Fetch-Mode') or '').lower()
+    sec_site = (request.headers.get('Sec-Fetch-Site') or '').lower()
+    referer = (request.headers.get('Referer') or '').lower()
+    origin = (request.headers.get('Origin') or '').lower()
+    host_bare = (request.host or '').split(':')[0].lower()
+
+    is_same_host_ref = bool(host_bare and (host_bare in referer or host_bare in origin))
+    is_same_origin_meta = sec_site in ('same-origin', 'same-site')
+
+    # Allow Appointments PDF download opened via window.open from Admin/Staff dashboards
+    if path.startswith('/api/appointments/download') and is_same_origin_meta and ('admin-dashboard' in referer or 'staff-dashboard' in referer):
+        return None
+
+    # Block direct browser URL-bar navigation or document opens to /api/*
+    if sec_mode == 'navigate' or sec_dest == 'document':
+        return jsonify({"error": "Not Found", "message": "The requested endpoint was not found on the server."}), 404
+
+    # Block external / direct API probing without same-origin browser proof
+    if not (is_same_origin_meta or is_same_host_ref):
+        return jsonify({"error": "Not Found", "message": "The requested endpoint was not found on the server."}), 404
+
+    return None
+
+
+@app.before_request
 def check_maintenance_mode():
     path = request.path
+
+    # Always allow Render health check probe immediately
+    if path == '/health':
+        return None
 
     # Fast Path 1: Always allow Admin and Security Officer UI pages immediately
     if path in ('/admin-login.html', '/admin-dashboard.html', '/security-dashboard.html', '/admin-login', '/admin-dashboard', '/security-dashboard'):
@@ -1116,6 +1160,16 @@ def check_maintenance_mode():
         
     # Public Web Pages (/, /index.html, /cases.html, /advocates.html, /client-portal.html, etc.): Show Repair Notice
     return render_under_repair_page()
+
+@app.route('/health', methods=['GET'])
+def health_check():
+    return jsonify({
+        "status": "healthy",
+        "service": "JSM Chambers Main Web & API (Render)",
+        "database_connected": settings_col is not None,
+        "timestamp_ist": get_now_ist().strftime("%Y-%m-%d %H:%M:%S IST")
+    }), 200
+
 
 @app.route('/api/website-status', methods=['GET'])
 def get_website_status():
