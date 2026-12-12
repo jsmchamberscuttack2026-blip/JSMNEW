@@ -1810,12 +1810,12 @@ def make_slim_public_bundle(full_bundle):
     slim["settings"]["hero_banner_image"] = "/chamber-hero-banner.jpg" if raw_s.get("hero_banner_image") else ""
     slim["settings"]["staff_banner_image"] = "/chamber-staff-banner.jpg" if raw_s.get("staff_banner_image") else ""
     slim["settings"]["expertise_banner_image"] = "/chamber-expertise-banner.jpg" if raw_s.get("expertise_banner_image") else ""
-    slim["settings"]["about_chamber_owner_image"] = "/chamber-owner.jpg" if (raw_s.get("about_chamber_owner_image") or raw_s.get("about_chamber_image1")) else ""
-    slim["settings"]["about_chamber_image1"] = slim["settings"]["about_chamber_owner_image"]
+    slim["settings"]["about_chamber_owner_image"] = "/chamber-owner.jpg?v=2"
+    slim["settings"]["about_chamber_image1"] = "/chamber-owner.jpg?v=2"
 
     # 2. Advocates (use high-resolution semantic photos for chamber members)
     member_files = {
-        "6ae1972a7a60ae7ff4891612": "/chamber-owner.jpg",
+        "6ae1972a7a60ae7ff4891612": "/chamber-owner.jpg?v=2",
         "6ae19bc0bc46657be3375652": "/adv-harisankar-mishra.jpg",
         "6ae19eccbc46657be3375653": "/adv-chaitanya-nayak.jpg",
         "6ae19f9afcb1c10b070e8782": "/adv-susil-das.jpg",
@@ -2778,6 +2778,30 @@ def serve_security_dashboard():
 @app.route('/Court-SOC/<path:subpath>')
 def serve_court_soc(subpath=None):
     return redirect("https://socjsm.vercel.app", code=302)
+
+@app.route('/assets/<path:asset_path>')
+def serve_assets_explicit(asset_path):
+    """Explicit /assets/ handler so image fallbacks work even if assets/ is missing on disk."""
+    full_path = os.path.join(BASE_DIR, 'assets', asset_path)
+    if os.path.isfile(full_path):
+        return send_from_directory(os.path.join(BASE_DIR, 'assets'), asset_path)
+    lower_p = ('assets/' + asset_path).lower()
+    if lower_p in ('assets/images/chamber_owner.jpg', 'assets/images/members/adv-jayasankar-mishra.jpg', 'assets/images/members/6ae1972a7a60ae7ff4891612.jpg'):
+        return serve_chamber_owner_image()
+    if lower_p == 'assets/images/advocate_logo.jpg':
+        return serve_chamber_logo_image()
+    if lower_p == 'assets/images/default_chamber_banner.jpg':
+        return serve_chamber_hero_banner()
+    if lower_p in ('assets/images/members/adv-harisankar-mishra.jpg', 'assets/images/members/6ae19bc0bc46657be3375652.jpg') and os.path.isfile(os.path.join(BASE_DIR, 'adv-harisankar-mishra.jpg')):
+        return send_from_directory(BASE_DIR, 'adv-harisankar-mishra.jpg')
+    if lower_p in ('assets/images/members/adv-chaitanya-nayak.jpg', 'assets/images/members/6ae19eccbc46657be3375653.jpg') and os.path.isfile(os.path.join(BASE_DIR, 'adv-chaitanya-nayak.jpg')):
+        return send_from_directory(BASE_DIR, 'adv-chaitanya-nayak.jpg')
+    if lower_p in ('assets/images/members/adv-susil-das.jpg', 'assets/images/members/6ae19f9afcb1c10b070e8782.jpg') and os.path.isfile(os.path.join(BASE_DIR, 'adv-susil-das.jpg')):
+        return send_from_directory(BASE_DIR, 'adv-susil-das.jpg')
+    if lower_p in ('assets/images/members/tabasmiti-mishra.jpg', 'assets/images/members/6ae1a465fcb1c10b070e8783.jpg') and os.path.isfile(os.path.join(BASE_DIR, 'tabasmiti-mishra.jpg')):
+        return send_from_directory(BASE_DIR, 'tabasmiti-mishra.jpg')
+    return redirect('/', code=302)
+
 
 @app.route('/<path:path>')
 def serve_static(path):
@@ -6918,7 +6942,7 @@ def get_advocates():
             # Return lightweight CDN/asset photo URLs instead of massive base64 blobs
             has_custom_img = bool(adv_copy.get("imageUrl") or adv_copy.get("image"))
             if is_owner or "jayasankar" in str(adv_copy.get("name", "")).lower():
-                adv_copy["imageUrl"] = "/chamber-owner.jpg"
+                adv_copy["imageUrl"] = "/chamber-owner.jpg?v=2"
             elif has_custom_img:
                 adv_copy["imageUrl"] = f"/api/advocates/{adv_id}/photo.jpg"
             elif os.path.exists(os.path.join(os.path.abspath(os.path.dirname(__file__)), f"assets/images/members/{adv_id}.jpg")):
@@ -8818,11 +8842,13 @@ CRITICAL RULES:
 @app.after_request
 def add_header(response):
     path = request.path
-    # Allow static assets and binary image routes to utilize browser HTTP disk cache
-    if (path.startswith(('/assets/', '/css/', '/js/', '/chamber-', '/favicon')) 
-        or '/photo.jpg' in path 
-        or '/image.jpg' in path 
-        or (response.mimetype and response.mimetype.startswith(('image/', 'font/', 'text/css', 'application/javascript')))):
+    # Allow ONLY successful 200 static/image responses to use browser HTTP disk cache
+    if response.status_code == 200 and (
+        path.startswith(('/assets/', '/css/', '/js/', '/chamber-', '/favicon'))
+        or '/photo.jpg' in path
+        or '/image.jpg' in path
+        or (response.mimetype and response.mimetype.startswith(('image/', 'font/', 'text/css', 'application/javascript')))
+    ):
         response.headers["Cache-Control"] = "public, max-age=86400, stale-while-revalidate=604800"
         response.headers.pop("Pragma", None)
         response.headers.pop("Expires", None)
