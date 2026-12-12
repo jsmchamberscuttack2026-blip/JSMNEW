@@ -2381,7 +2381,7 @@ def serve_index():
 
         # Inject ultra-lightweight hydration script right before </head> for instantaneous 0ms frame-1 render (98% smaller payload)
         slim_bundle = make_slim_public_bundle(bundle)
-        hydration_json = json.dumps(slim_bundle, ensure_ascii=False)
+        hydration_json = json.dumps(slim_bundle, ensure_ascii=False, default=str)
         hydration_script = f'<script id="__INITIAL_DATA__">window.__INITIAL_DATA__ = {hydration_json};</script>'
         html = html.replace('</head>', f'{hydration_script}\n</head>', 1)
 
@@ -2390,6 +2390,13 @@ def serve_index():
     except Exception as e:
         logging.error(f"Error serving index.html with verification: {e}")
         return send_from_directory(BASE_DIR, 'index.html')
+
+def _send_first_existing_image(candidates):
+    for cand in candidates:
+        if cand and os.path.isfile(cand):
+            return send_file(cand, mimetype='image/jpeg', max_age=86400)
+    return None
+
 
 @app.route('/chamber-owner.jpg')
 def serve_chamber_owner_image():
@@ -2401,7 +2408,22 @@ def serve_chamber_owner_image():
         })
     try:
         raw_settings = settings_col.find_one({"_id": "office_info"}, {"about_chamber_owner_image": 1, "about_chamber_image1": 1}) or {}
-        img_data = raw_settings.get("about_chamber_owner_image") or raw_settings.get("about_chamber_image1")
+        img_data = None
+        for candidate_key in ("about_chamber_owner_image", "about_chamber_image1"):
+            val = raw_settings.get(candidate_key)
+            if isinstance(val, str) and 'base64,' in val:
+                img_data = val
+                break
+
+        if not img_data and advocates_col is not None:
+            owner_adv = advocates_col.find_one(
+                {"$or": [{"is_owner": True}, {"name": {"$regex": "Jayasankar", "$options": "i"}}]},
+                {"imageUrl": 1}
+            ) or {}
+            adv_img = owner_adv.get("imageUrl")
+            if isinstance(adv_img, str) and 'base64,' in adv_img:
+                img_data = adv_img
+
         if img_data and 'base64,' in img_data:
             header, encoded = img_data.split('base64,', 1)
             mime = 'image/jpeg'
@@ -2416,7 +2438,17 @@ def serve_chamber_owner_image():
             })
     except Exception as e:
         logging.error(f"Error serving owner image: {e}")
-    return send_from_directory(os.path.join(BASE_DIR, 'assets/images'), 'advocate_logo.jpg')
+
+    res = _send_first_existing_image([
+        os.path.join(BASE_DIR, 'chamber-owner.jpg'),
+        os.path.join(BASE_DIR, 'adv-jayasankar-mishra.jpg'),
+        os.path.join(BASE_DIR, 'assets/images/chamber_owner.jpg'),
+        os.path.join(BASE_DIR, 'assets/images/members/adv-jayasankar-mishra.jpg'),
+        os.path.join(BASE_DIR, 'assets/images/advocate_logo.jpg'),
+    ])
+    if res is not None:
+        return res
+    return serve_chamber_logo_image()
 
 @app.route('/chamber-logo.jpg')
 def serve_chamber_logo_image():
@@ -2771,6 +2803,23 @@ def serve_static(path):
                 return send_from_directory(full_path, candidate)
     if os.path.isfile(os.path.join(BASE_DIR, 'assets', path)):
         return send_from_directory(os.path.join(BASE_DIR, 'assets'), path)
+
+    # Fallback mapping for image assets in case assets/ folder is absent in deployment
+    lower_p = path.lower()
+    if lower_p in ('assets/images/chamber_owner.jpg', 'assets/images/members/adv-jayasankar-mishra.jpg', 'assets/images/members/6ae1972a7a60ae7ff4891612.jpg'):
+        return serve_chamber_owner_image()
+    if lower_p == 'assets/images/advocate_logo.jpg':
+        return serve_chamber_logo_image()
+    if lower_p == 'assets/images/default_chamber_banner.jpg':
+        return serve_chamber_hero_banner()
+    if lower_p in ('assets/images/members/adv-harisankar-mishra.jpg', 'assets/images/members/6ae19bc0bc46657be3375652.jpg') and os.path.isfile(os.path.join(BASE_DIR, 'adv-harisankar-mishra.jpg')):
+        return send_from_directory(BASE_DIR, 'adv-harisankar-mishra.jpg')
+    if lower_p in ('assets/images/members/adv-chaitanya-nayak.jpg', 'assets/images/members/6ae19eccbc46657be3375653.jpg') and os.path.isfile(os.path.join(BASE_DIR, 'adv-chaitanya-nayak.jpg')):
+        return send_from_directory(BASE_DIR, 'adv-chaitanya-nayak.jpg')
+    if lower_p in ('assets/images/members/adv-susil-das.jpg', 'assets/images/members/6ae19f9afcb1c10b070e8782.jpg') and os.path.isfile(os.path.join(BASE_DIR, 'adv-susil-das.jpg')):
+        return send_from_directory(BASE_DIR, 'adv-susil-das.jpg')
+    if lower_p in ('assets/images/members/tabasmiti-mishra.jpg', 'assets/images/members/6ae1a465fcb1c10b070e8783.jpg') and os.path.isfile(os.path.join(BASE_DIR, 'tabasmiti-mishra.jpg')):
+        return send_from_directory(BASE_DIR, 'tabasmiti-mishra.jpg')
 
     return send_from_directory(BASE_DIR, path)
 
@@ -6931,7 +6980,7 @@ def serve_advocate_photo(id):
         if ObjectId.is_valid(id):
             adv = advocates_col.find_one({"_id": ObjectId(id)})
         if not adv:
-            return send_from_directory(os.path.join(BASE_DIR, 'assets/images'), 'advocate_logo.jpg')
+            return serve_chamber_logo_image()
             
         img_data = adv.get('imageUrl') or ""
         if 'base64,' in img_data:
@@ -6943,19 +6992,21 @@ def serve_advocate_photo(id):
             return serve_chamber_owner_image()
             
         adv_name = (adv.get('name') or '').lower()
-        if "harisankar" in adv_name:
+        if "jayasankar" in adv_name:
+            return serve_chamber_owner_image()
+        if "harisankar" in adv_name and os.path.isfile(os.path.join(app_dir, "adv-harisankar-mishra.jpg")):
             return send_file(os.path.join(app_dir, "adv-harisankar-mishra.jpg"), mimetype='image/jpeg')
-        elif "chaitanya" in adv_name:
+        elif "chaitanya" in adv_name and os.path.isfile(os.path.join(app_dir, "adv-chaitanya-nayak.jpg")):
             return send_file(os.path.join(app_dir, "adv-chaitanya-nayak.jpg"), mimetype='image/jpeg')
-        elif "susil" in adv_name:
+        elif "susil" in adv_name and os.path.isfile(os.path.join(app_dir, "adv-susil-das.jpg")):
             return send_file(os.path.join(app_dir, "adv-susil-das.jpg"), mimetype='image/jpeg')
-        elif "tabasmiti" in adv_name:
+        elif "tabasmiti" in adv_name and os.path.isfile(os.path.join(app_dir, "tabasmiti-mishra.jpg")):
             return send_file(os.path.join(app_dir, "tabasmiti-mishra.jpg"), mimetype='image/jpeg')
             
-        return send_from_directory(os.path.join(BASE_DIR, 'assets/images'), 'advocate_logo.jpg')
+        return serve_chamber_logo_image()
     except Exception as e:
         logging.error(f"Error serving advocate photo {id}: {e}")
-        return send_from_directory(os.path.join(BASE_DIR, 'assets/images'), 'advocate_logo.jpg')
+        return serve_chamber_logo_image()
 
 @app.route('/api/advocates', methods=['POST'])
 def add_advocate():
